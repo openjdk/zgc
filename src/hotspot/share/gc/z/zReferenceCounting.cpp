@@ -27,7 +27,6 @@
 #include "gc/z/zArray.inline.hpp"
 #include "gc/z/zBitMap.inline.hpp"
 #include "gc/z/zCPU.inline.hpp"
-#include "gc/z/zDefer.inline.hpp"
 #include "gc/z/zGeneration.inline.hpp"
 #include "gc/z/zHeap.inline.hpp"
 #include "gc/z/zLock.inline.hpp"
@@ -39,6 +38,7 @@
 #include "gc/z/zReferenceCounting.hpp"
 #include "gc/z/zStat.hpp"
 #include "gc/z/zTask.hpp"
+#include "gc/z/zUtils.inline.hpp"
 #include "gc/z/zValue.inline.hpp"
 #include "logging/log.hpp"
 #include "memory/allocation.hpp"
@@ -1009,9 +1009,9 @@ void ZReferenceCounting::ZProcessDeathRowTask::work() {
   _reference_counting->par_iterate_death_row_pages(_page_table, [&](ZPage* page) {
     ZStatTimerWorker timer(ZSubPhaseConcurrentDeathRowPage);
 
-    ZDefer deferred_yield{[&]() {
+    ZOnScopeExit yield_on_scope_exit([]() {
       SuspendibleThreadSet::yield();
-    }};
+    });
 
     precond(dfs_stack.is_empty());
 
