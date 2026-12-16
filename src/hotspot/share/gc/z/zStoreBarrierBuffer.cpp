@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -28,8 +28,11 @@
 #include "gc/z/zStoreBarrierBuffer.inline.hpp"
 #include "gc/z/zUncoloredRoot.inline.hpp"
 #include "memory/resourceArea.hpp"
+#include "runtime/atomicAccess.hpp"
+#include "runtime/orderAccess.hpp"
 #include "runtime/threadSMR.hpp"
 #include "utilities/ostream.hpp"
+#include "utilities/spinYield.hpp"
 #include "utilities/vmError.hpp"
 
 ByteSize ZStoreBarrierEntry::p_offset() {
@@ -51,7 +54,7 @@ ByteSize ZStoreBarrierBuffer::current_offset() {
 ZStoreBarrierBuffer::ZStoreBarrierBuffer()
   : _buffer(),
     _current(ZBufferStoreBarriers ? BufferSizeBytes : 0),
-    _flush_counter(0) {}
+    _safepoint_flush_state(0) {}
 
 void ZStoreBarrierBuffer::clear() {
   _current = BufferSizeBytes;
@@ -103,20 +106,45 @@ void ZStoreBarrierBuffer::flush() {
 }
 
 void ZStoreBarrierBuffer::flush_for_safepoint(uint64_t safepoint_counter) {
+  assert((safepoint_counter & 1) != 0, "Must be an active safepoint counter");
+  if (!ZBufferStoreBarriers) {
+    return;
+  }
+
+  DEBUG_ONLY(const uint64_t initial_state = 0;)
+  DEBUG_ONLY(const uint64_t previous_flushed_state = safepoint_counter - 1;)
+  const uint64_t flushing_state = safepoint_counter;
+  const uint64_t flushed_state = safepoint_counter + 1;
+
+  SpinYield wait;
   for (;;) {
-    uint64_t old_counter = _flush_counter.load_relaxed();
-    if (old_counter == safepoint_counter) {
-      // Already claimed flushing
+    const uint64_t state = _safepoint_flush_state.load_relaxed();
+    assert(state <= flushed_state, "Unexpected flush state " UINT64_FORMAT " for safepoint " UINT64_FORMAT,
+           state, safepoint_counter);
+    if ((state & 1) != 0) {
+      // Either a VM thread or a VM transition claimed this. Spin until it finishes.
+      wait.wait();
+      continue;
+    }
+    if (state >= flushing_state) {
+      // This safepoint has already been flushed.
       return;
     }
-
-    if (_flush_counter.compare_exchange(old_counter, safepoint_counter, memory_order_relaxed) == old_counter) {
-      // We claimed it
+    if (_safepoint_flush_state.compare_set(state, flushing_state, memory_order_relaxed)) {
+      // Claimed flushing.
+      assert(state == initial_state || state == previous_flushed_state,
+             "Unexpected previous state " UINT64_FORMAT " for safepoint " UINT64_FORMAT,
+             state, safepoint_counter);
+      OrderAccess::acquire();
       break;
     }
   }
 
   flush();
+
+  assert(_safepoint_flush_state.load_relaxed() == flushing_state, "Must retain ownership while flushing");
+  // Publish the finished flush, let other flushers continue.
+  _safepoint_flush_state.release_store(flushed_state);
 }
 
 bool ZStoreBarrierBuffer::is_in(volatile zpointer* p) {

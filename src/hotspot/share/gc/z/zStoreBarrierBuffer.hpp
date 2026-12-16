@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -51,7 +51,7 @@ private:
   // sizeof(ZStoreBarrierEntry) scaled index growing downwards
   size_t             _current;
 
-  Atomic<uint64_t>   _flush_counter;
+  Atomic<uint64_t>   _safepoint_flush_state;
 
   void on_new_phase_relocate(size_t i);
   void on_new_phase_remember(size_t i);
