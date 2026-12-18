@@ -126,7 +126,7 @@ void ZStoreBarrierBuffer::flush_for_safepoint(uint64_t safepoint_counter) {
       wait.wait();
       continue;
     }
-    if (state >= flushing_state) {
+    if (state >= flushed_state) {
       // This safepoint has already been flushed.
       return;
     }
